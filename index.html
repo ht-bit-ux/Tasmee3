@@ -10,7 +10,6 @@
       --bg: #0b1120;
       --surface: #1e293b;
       --page-bg: #162032;
-      --spine: #090e1a;
       --border: #334155;
       --gold: #d4af37;
       --gold-dim: rgba(212, 175, 55, 0.28);
@@ -88,7 +87,7 @@
     }
 
     input[type="number"] {
-      width: 66px;
+      width: 64px;
       text-align: center;
       cursor: text;
     }
@@ -158,7 +157,6 @@
       position: relative;
     }
 
-    /* تأثير كعب المصحف بين الصفحة اليمنى واليسرى */
     .mushaf-spread:not(.single-mode) .mushaf-page.right-page {
       border-radius: 4px 12px 12px 4px;
       border-left: 1px solid #090d16;
@@ -278,6 +276,11 @@
       border-radius: 5px;
       transition: background 0.15s, color 0.15s;
       white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .word:hover {
+      outline: 1px dashed var(--gold);
     }
 
     .hide-mode .word.pending {
@@ -289,7 +292,7 @@
 
     .word.current {
       outline: 2px solid var(--warning);
-      background: rgba(245, 158, 11, 0.2);
+      background: rgba(245, 158, 11, 0.22);
     }
 
     .word.matched {
@@ -466,9 +469,10 @@
       <input type="number" id="pageInput" min="1" max="604" value="1" />
       <button id="nextPageBtn" title="الوجه التالي (سهم يسار)">◀</button>
 
-      <select id="surahSelect" disabled><option>السورة...</option></select>
-      <select id="juzSelect" disabled><option>الجزء...</option></select>
-      <button id="spreadToggleBtn" title="التبديل بين صفحتين وصفحة واحدة">📖 وجه كامل (صفحتين)</button>
+      <select id="surahSelect" disabled title="اختر السورة"><option>السورة...</option></select>
+      <select id="ayahSelect" disabled title="اختر رقم الآية للبدء منها"><option>الآية...</option></select>
+      <select id="juzSelect" disabled title="اختر الجزء"><option>الجزء...</option></select>
+      <button id="spreadToggleBtn" title="التبديل بين صفحتين وصفحة واحدة">📖 وجه كامل</button>
     </div>
   </div>
 
@@ -586,7 +590,7 @@
 </main>
 
 <footer>
-  <div>الحالة: <span id="transcriptBox" class="live-transcript">جاهز للتسميع</span></div>
+  <div>الحالة: <span id="transcriptBox" class="live-transcript">جاهز للتسميع (انقر على أي كلمة للبدء منها أو اقرأ مباشرة)</span></div>
   <div id="progressBox">التقدم: 0%</div>
 </footer>
 
@@ -613,7 +617,6 @@
     402, 422, 442, 462, 482, 502, 522, 542, 562, 582
   ];
 
-  // بدايات الأجزاء الثلاثين [رقم السورة، رقم الآية]
   const JUZ_START_VERSES = [
     [1, 1], [2, 142], [2, 253], [3, 93], [4, 24],
     [4, 148], [5, 82], [6, 111], [7, 88], [8, 41],
@@ -700,6 +703,18 @@
     return compactVerses;
   }
 
+  async function getPageForAyah(suraNum, ayaNum) {
+    if (ayaNum === 1) return SURAH_START_PAGES[suraNum - 1];
+    // فحص إذا كانت الآية معروضة حالياً
+    const existing = wordTokens.find(t => t.sura === suraNum && t.aya === ayaNum);
+    if (existing) return currentRightPage;
+
+    const res = await fetch(`https://api.quran.com/api/v4/verses/by_key/${suraNum}:${ayaNum}`);
+    if (!res.ok) return SURAH_START_PAGES[suraNum - 1];
+    const data = await res.json();
+    return data.verse?.page_number || SURAH_START_PAGES[suraNum - 1];
+  }
+
   // --- 3. محرك التطبيع القرآني والمقارنة الصوتية الذكية ---
   const QURAN_SPELLING_MAP = {
     'الرحمان': 'الرحمن',
@@ -722,8 +737,7 @@
     'اولائك': 'اوليك',
     'اولئك': 'اوليك',
     'الملائكة': 'المليكة',
-    'يايها': 'يايها',
-    'يا ايها': 'يايها'
+    'يايها': 'يايها'
   };
 
   function normalizeArabic(str) {
@@ -740,7 +754,6 @@
     return clean.split(/\s+/).map(w => QURAN_SPELLING_MAP[w] || w).join(' ');
   }
 
-  // استخراج الهيكل الصامت للكلمة (بدون حروف المد ا و ي) لتجاوز فروق الرسم العثماني
   function consonantSkeleton(word) {
     if (word.length <= 2) return word;
     return word[0] + word.slice(1).replace(/[اوي]/g, '');
@@ -750,7 +763,6 @@
     if (!s1 || !s2) return 0;
     if (s1 === s2) return 1.0;
 
-    // تطابق الهيكل الصامت مع تقارب الطول (ممتاز للكلمات القرآنية ذات الألف المحذوفة)
     const sk1 = consonantSkeleton(s1);
     const sk2 = consonantSkeleton(s2);
     if (sk1.length >= 3 && sk1 === sk2 && Math.abs(s1.length - s2.length) <= 2) {
@@ -776,7 +788,6 @@
       similarity(spoken, token.target),
       similarity(spoken, token.altTarget)
     );
-    // عتبة مرنة للكلمات الطويلة، ودقيقة للكلمات القصيرة
     const threshold = token.target.length <= 3 ? 0.66 : 0.64;
     return s >= threshold;
   }
@@ -802,20 +813,49 @@
   }
 
   // --- 4. حالة التطبيق العامة ---
-  let appMode = 'mushaf'; // 'mushaf' | 'test'
-  let isSpreadMode = true; // صفحتان متقابلتان افتراضياً
+  let appMode = 'mushaf';
+  let isSpreadMode = true;
   let currentRightPage = 1;
   let wordTokens = [];
   let currentIndex = 0;
   let hideMode = true;
+  let spreadMatchedCount = 0; // عدد الكلمات التي تمت مطابقتها في الوجه الحالي
 
   const mushafSpread = document.getElementById('mushafSpread');
   const testContainer = document.getElementById('testContainer');
   const pageInput = document.getElementById('pageInput');
   const surahSelect = document.getElementById('surahSelect');
+  const ayahSelect = document.getElementById('ayahSelect');
   const juzSelect = document.getElementById('juzSelect');
   const progressBox = document.getElementById('progressBox');
   const transcriptBox = document.getElementById('transcriptBox');
+
+  function populateAyahDropdown(suraNum, selectedAya = 1) {
+    const s = uthmaniData.find(x => x.index === suraNum);
+    if (!s) return;
+    ayahSelect.innerHTML = '';
+    s.ayas.forEach(a => {
+      const opt = document.createElement('option');
+      opt.value = a.index;
+      opt.textContent = `آية ${a.index}`;
+      ayahSelect.appendChild(opt);
+    });
+    ayahSelect.value = selectedAya;
+    ayahSelect.disabled = false;
+  }
+
+  function syncSelectorsToCurrentWord() {
+    if (appMode !== 'mushaf' || !wordTokens.length) return;
+    const token = wordTokens[Math.min(currentIndex, wordTokens.length - 1)];
+    if (!token) return;
+
+    if (parseInt(surahSelect.value) !== token.sura) {
+      surahSelect.value = token.sura;
+      populateAyahDropdown(token.sura, token.aya);
+    } else if (parseInt(ayahSelect.value) !== token.aya) {
+      ayahSelect.value = token.aya;
+    }
+  }
 
   // --- 5. بناء ورسم صفحة واحدة داخل الوجه ---
   async function renderSinglePageSide(pageNum, containerEl, juzEl, surahEl, footerEl, tokensAccumulator) {
@@ -881,6 +921,9 @@
 
         lines[lnIdx].items.push({
           kind: 'word',
+          sura: suraNum,
+          aya: ayaNum,
+          isAyaStart: (wIdx === 0),
           text: w.txt,
           target: cleanTarget,
           altTarget: normalizeArabic(w.txt),
@@ -928,14 +971,32 @@
             const span = document.createElement('span');
             span.className = 'word pending';
             span.textContent = item.text;
+            span.title = 'انقر للبدء من هذه الكلمة';
             rowDiv.appendChild(span);
 
-            tokensAccumulator.push({
+            const tokenObj = {
               el: span,
+              sura: item.sura,
+              aya: item.aya,
+              isAyaStart: item.isAyaStart,
               target: item.target,
               altTarget: item.altTarget,
               isFirstAyahOfSurah: item.isFirstAyahOfSurah,
               isPrompt: false
+            };
+            tokensAccumulator.push(tokenObj);
+
+            // السماح بالنقر على أي كلمة لوضع مؤشر التسميع عليها فوراً
+            span.addEventListener('click', () => {
+              const clickedIdx = wordTokens.indexOf(tokenObj);
+              if (clickedIdx !== -1) {
+                currentIndex = clickedIdx;
+                spreadMatchedCount = 0;
+                recentSpokenBuffer = [];
+                highlightCurrent();
+                syncSelectorsToCurrentWord();
+                updateProgress();
+              }
             });
           } else {
             const endSpan = document.createElement('span');
@@ -952,11 +1013,10 @@
     return { juz: firstJuz, surah: firstSuraNum };
   }
 
-  async function renderSpread(targetPage) {
+  async function renderSpread(targetPage, focusSura = null, focusAya = null) {
     if (!uthmaniData || !cleanData) return;
     targetPage = Math.max(1, Math.min(604, targetPage));
 
-    // في وضع الوجه الكامل: الصفحة الفردية دائماً على اليمين والزوجية على اليسار
     const rightPage = isSpreadMode
       ? (targetPage % 2 === 1 ? targetPage : targetPage - 1)
       : targetPage;
@@ -967,6 +1027,8 @@
 
     wordTokens = [];
     currentIndex = 0;
+    spreadMatchedCount = 0;
+    recentSpokenBuffer = [];
 
     try {
       const rightTokens = [];
@@ -994,8 +1056,25 @@
 
       wordTokens = [...rightTokens, ...leftTokens];
 
-      if (rightMeta) {
+      // إذا طُلب البدء من سورة وآية محددة (مثل سورة الكهف آية 1 في أسفل صفحة 293)
+      if (focusSura !== null) {
+        const targetAya = focusAya || 1;
+        const foundIdx = wordTokens.findIndex(t => t.sura === focusSura && t.aya === targetAya);
+        if (foundIdx !== -1) {
+          currentIndex = foundIdx;
+        }
+      }
+
+      const activeToken = wordTokens[currentIndex];
+      if (activeToken) {
+        surahSelect.value = activeToken.sura;
+        populateAyahDropdown(activeToken.sura, activeToken.aya);
+      } else if (rightMeta) {
         surahSelect.value = rightMeta.surah;
+        populateAyahDropdown(rightMeta.surah, 1);
+      }
+
+      if (rightMeta) {
         juzSelect.value = rightMeta.juz;
       }
 
@@ -1005,6 +1084,26 @@
       document.getElementById('rightLinesContainer').innerHTML =
         `<div class="loading-msg" style="color:var(--danger);">تعذر تحميل تخطيط الصفحة. تأكد من الاتصال بالإنترنت.</div>`;
     }
+  }
+
+  async function goToSurahAyah(suraNum, ayaNum, skipMatchedWords = 0) {
+    const page = await getPageForAyah(suraNum, ayaNum);
+    const isAlreadyVisible =
+      page === currentRightPage || (isSpreadMode && page === currentRightPage + 1);
+
+    if (!isAlreadyVisible) {
+      await renderSpread(page, suraNum, ayaNum);
+    } else {
+      const foundIdx = wordTokens.findIndex(t => t.sura === suraNum && t.aya === ayaNum);
+      if (foundIdx !== -1) currentIndex = foundIdx;
+    }
+
+    for (let k = 0; k < skipMatchedWords && currentIndex < wordTokens.length; k++) {
+      markWordMatched(currentIndex);
+    }
+    highlightCurrent();
+    syncSelectorsToCurrentWord();
+    updateProgress();
   }
 
   // --- 6. وضع اختبار الحفظ (تحدي ترتيل) ---
@@ -1054,7 +1153,6 @@
     const versesToComplete = parseInt(document.getElementById('testVersesCount').value);
 
     const pool = getVersesInScope(scope, juzNum, suraNum);
-    // اختيار نقطة بداية تضمن وجود آيات كافية بعدها داخل نفس السورة
     const validStarts = pool.filter(item => {
       const s = uthmaniData.find(x => x.index === item.sura);
       return item.aya < s.ayas.length;
@@ -1097,6 +1195,9 @@
 
         wordTokens.push({
           el: span,
+          sura: uSurah.index,
+          aya: a,
+          isAyaStart: (wIdx === 0),
           target: normalizeArabic(cWords[mappedCleanIdx] || uWord),
           altTarget: normalizeArabic(uWord),
           isFirstAyahOfSurah: false,
@@ -1155,10 +1256,11 @@
     token.el.classList.remove('pending', 'error', 'current', 'prompt-word');
     token.el.classList.add('matched');
     currentIndex = idx + 1;
+    spreadMatchedCount++;
     highlightCurrent();
+    syncSelectorsToCurrentWord();
     updateProgress();
 
-    // عند الانتهاء من جميع الكلمات في الصفحة/الوجه أو السؤال
     if (currentIndex >= wordTokens.length) {
       if (appMode === 'mushaf' && isRecording) {
         const step = isSpreadMode ? 2 : 1;
@@ -1191,13 +1293,88 @@
     progressBox.textContent = `التقدم: ${pct}% (${currentIndex}/${wordTokens.length})`;
   }
 
-  // --- 8. محرك التعرف الصوتي + مؤقت الصمت (15 ثانية) ---
+  // --- 8. محرك التتبع الصوتي الذكي (Smart Auto-Seek) + مؤقت الصمت ---
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
   let isRecording = false;
   let silenceTimer = null;
+  let recentSpokenBuffer = [];
+  let bufferClearTimer = null;
   const SILENCE_TIMEOUT_MS = 15000;
   const BISMILLAH_WORDS = ['بسم', 'الله', 'الرحمن', 'الرحيم'];
+
+  function pushToSpokenBuffer(word) {
+    recentSpokenBuffer.push(word);
+    if (recentSpokenBuffer.length > 6) recentSpokenBuffer.shift();
+    if (bufferClearTimer) clearTimeout(bufferClearTimer);
+    bufferClearTimer = setTimeout(() => { recentSpokenBuffer = []; }, 4000);
+  }
+
+  // البحث الذكي في الوجه المعروض حالياً
+  function findAutoSeekOnCurrentSpread(spokenWord) {
+    if (appMode !== 'mushaf' || wordTokens.length === 0) return null;
+
+    // 1. البحث عن تطابق كلمتين متتاليتين (الأكثر دقة)
+    if (recentSpokenBuffer.length >= 2) {
+      const wPrev = recentSpokenBuffer[recentSpokenBuffer.length - 2];
+      const wCurr = recentSpokenBuffer[recentSpokenBuffer.length - 1];
+
+      // أولوية لبدايات الآيات في الوجه المفتوح
+      for (let i = 0; i < wordTokens.length - 1; i++) {
+        if (Math.abs(i - currentIndex) <= 1) continue;
+        if (wordTokens[i].isAyaStart && isWordMatch(wPrev, wordTokens[i]) && isWordMatch(wCurr, wordTokens[i + 1])) {
+          return { startIdx: i, matchedCount: 2 };
+        }
+      }
+
+      // ثم أي موضع داخل الوجه المفتوح
+      for (let i = 0; i < wordTokens.length - 1; i++) {
+        if (Math.abs(i - currentIndex) <= 1) continue;
+        if (isWordMatch(wPrev, wordTokens[i]) && isWordMatch(wCurr, wordTokens[i + 1])) {
+          return { startIdx: i, matchedCount: 2 };
+        }
+      }
+    }
+
+    // 2. إذا لم يبدأ القارئ بعد (spreadMatchedCount === 0) ونطق كلمة أولى طويلة وفريدة لبداية آية على الصفحة
+    if (spreadMatchedCount === 0 && spokenWord.length >= 4 && !BISMILLAH_WORDS.includes(spokenWord)) {
+      const ayaStartMatches = [];
+      for (let i = 0; i < wordTokens.length; i++) {
+        if (wordTokens[i].isAyaStart && similarity(spokenWord, wordTokens[i].target) >= 0.85) {
+          ayaStartMatches.push(i);
+        }
+      }
+      if (ayaStartMatches.length === 1 && ayaStartMatches[0] !== currentIndex) {
+        return { startIdx: ayaStartMatches[0], matchedCount: 1 };
+      }
+    }
+
+    return null;
+  }
+
+  // البحث الذكي الشامل في كامل المصحف إذا بدأ القارئ سورة غير معروضة حالياً
+  function findGlobalQuranMatch() {
+    if (appMode !== 'mushaf' || spreadMatchedCount > 0 || recentSpokenBuffer.length < 3) return null;
+    const seq = recentSpokenBuffer.slice(-3);
+    if (seq.every(w => BISMILLAH_WORDS.includes(w))) return null;
+
+    for (const surah of cleanData) {
+      for (const aya of surah.ayas) {
+        const aWords = normalizeArabic(aya.text).split(/\s+/).filter(Boolean);
+        if (aWords.length < 3) continue;
+        for (let i = 0; i <= aWords.length - 3; i++) {
+          if (
+            similarity(seq[0], aWords[i]) >= 0.82 &&
+            similarity(seq[1], aWords[i + 1]) >= 0.82 &&
+            similarity(seq[2], aWords[i + 2]) >= 0.82
+          ) {
+            return { sura: surah.index, suraName: surah.name, aya: aya.index, wordOffset: i + 3 };
+          }
+        }
+      }
+    }
+    return null;
+  }
 
   function resetSilenceTimer() {
     if (silenceTimer) clearTimeout(silenceTimer);
@@ -1234,7 +1411,7 @@
 
     recognition.onspeechstart = () => resetSilenceTimer();
 
-    recognition.onresult = (event) => {
+    recognition.onresult = async (event) => {
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
         const isFinal = event.results[i].isFinal;
@@ -1252,7 +1429,22 @@
           const spoken = spokenWords[w];
           const currentToken = wordTokens[currentIndex];
 
-          // 1. في اختبار الحفظ: السماح بالبدء مباشرة من أول كلمة مخفية دون قراءة آية البداية
+          // تجاهل الكلمات التي طابقت للتو (بسبب تحديثات الكلام المؤقتة)
+          let alreadyMatchedRecently = false;
+          for (let back = 1; back <= 3; back++) {
+            if (currentIndex - back >= 0 && isWordMatch(spoken, wordTokens[currentIndex - back])) {
+              alreadyMatchedRecently = true;
+              break;
+            }
+          }
+          if (alreadyMatchedRecently) continue;
+
+          // تسجيل الكلمة في ذاكرة التتبع القصيرة
+          if (recentSpokenBuffer[recentSpokenBuffer.length - 1] !== spoken) {
+            pushToSpokenBuffer(spoken);
+          }
+
+          // 1. في اختبار الحفظ: السماح بالبدء مباشرة من أول كلمة مخفية
           if (appMode === 'test' && currentIndex < testState.firstHiddenIndex) {
             const firstHiddenToken = wordTokens[testState.firstHiddenIndex];
             if (isWordMatch(spoken, firstHiddenToken)) {
@@ -1268,17 +1460,7 @@
             continue;
           }
 
-          // 3. تجاهل الكلمات التي طابقت للتو (بسبب تحديثات الكلام المؤقتة Interim)
-          let alreadyMatchedRecently = false;
-          for (let back = 1; back <= 3; back++) {
-            if (currentIndex - back >= 0 && isWordMatch(spoken, wordTokens[currentIndex - back])) {
-              alreadyMatchedRecently = true;
-              break;
-            }
-          }
-          if (alreadyMatchedRecently) continue;
-
-          // 4. فحص الكلمة المدمجة (كلمتان مسموعتان تطابقان كلمة واحدة بالمصحف مثل: يا + أيها = يأيها)
+          // 3. فحص الكلمة المدمجة (مثل: يا + أيها = يأيها)
           if (w + 1 < spokenWords.length) {
             const combinedSpoken = spoken + spokenWords[w + 1];
             if (isWordMatch(combinedSpoken, currentToken)) {
@@ -1288,13 +1470,13 @@
             }
           }
 
-          // 5. المطابقة المباشرة مع الكلمة الحالية
+          // 4. المطابقة المباشرة مع الكلمة الحالية
           if (isWordMatch(spoken, currentToken)) {
             markWordMatched(currentIndex);
             continue;
           }
 
-          // 6. نافذة البحث الأمامية (Lookahead): إذا أسقط المتصفح كلمة قصيرة وأنت تقرأ الكلمة التالية صح
+          // 5. نافذة البحث الأمامية القصيرة (+1 أو +2)
           let matchedAhead = false;
           for (let ahead = 1; ahead <= 2; ahead++) {
             if (currentIndex + ahead < wordTokens.length && spoken.length >= 3) {
@@ -1310,7 +1492,29 @@
           }
           if (matchedAhead) continue;
 
-          // 7. إصدار تنبيه الخطأ فقط عند اكتمال الجملة (isFinal) وعدم تطابق الكلمة
+          // 6. التتبع الذكي داخل الوجه المعروض (الانتقال للآية التي يقرأها المستخدم فعلياً)
+          const spreadSeek = findAutoSeekOnCurrentSpread(spoken);
+          if (spreadSeek) {
+            currentIndex = spreadSeek.startIdx;
+            for (let m = 0; m < spreadSeek.matchedCount && currentIndex < wordTokens.length; m++) {
+              markWordMatched(currentIndex);
+            }
+            const jumpedToken = wordTokens[Math.max(0, currentIndex - 1)];
+            const sName = uthmaniData.find(s => s.index === jumpedToken.sura)?.name || '';
+            transcriptBox.textContent = `📍 تم التتبع تلقائياً: سورة ${sName} (آية ${jumpedToken.aya})`;
+            continue;
+          }
+
+          // 7. الانتقال الصوتي الشامل لأي سورة في المصحف (عند القراءة من سورة خارج الصفحة الحالية)
+          const globalMatch = findGlobalQuranMatch();
+          if (globalMatch) {
+            recentSpokenBuffer = [];
+            transcriptBox.textContent = `📍 انتقال تلقائي إلى سورة ${globalMatch.suraName} (آية ${globalMatch.aya})`;
+            await goToSurahAyah(globalMatch.sura, globalMatch.aya, globalMatch.wordOffset);
+            break;
+          }
+
+          // 8. تنبيه الخطأ فقط عند اكتمال الجملة وعدم تطابق الكلمة
           if (isFinal && spoken.length >= 2) {
             triggerWordError();
           }
@@ -1450,11 +1654,11 @@
   document.getElementById('spreadToggleBtn').addEventListener('click', (e) => {
     isSpreadMode = !isSpreadMode;
     mushafSpread.classList.toggle('single-mode', !isSpreadMode);
-    e.target.textContent = isSpreadMode ? '📖 وجه كامل (صفحتين)' : '📄 صفحة واحدة';
+    e.target.textContent = isSpreadMode ? '📖 وجه كامل' : '📄 صفحة واحدة';
     renderSpread(currentRightPage);
   });
 
-  // أزرار التنقل
+  // أزرار التنقل واختيار السورة والآية
   pageInput.addEventListener('change', () => renderSpread(parseInt(pageInput.value)));
   document.getElementById('prevPageBtn').addEventListener('click', () => {
     renderSpread(currentRightPage - (isSpreadMode ? 2 : 1));
@@ -1465,7 +1669,14 @@
 
   surahSelect.addEventListener('change', () => {
     const suraIdx = parseInt(surahSelect.value);
-    renderSpread(SURAH_START_PAGES[suraIdx - 1]);
+    populateAyahDropdown(suraIdx, 1);
+    renderSpread(SURAH_START_PAGES[suraIdx - 1], suraIdx, 1);
+  });
+
+  ayahSelect.addEventListener('change', () => {
+    const suraIdx = parseInt(surahSelect.value);
+    const ayaIdx = parseInt(ayahSelect.value);
+    goToSurahAyah(suraIdx, ayaIdx, 0);
   });
 
   juzSelect.addEventListener('change', () => {
@@ -1503,8 +1714,11 @@
   });
 
   document.getElementById('resetBtn').addEventListener('click', () => {
-    if (appMode === 'mushaf') renderSpread(currentRightPage);
-    else if (testState.active) {
+    if (appMode === 'mushaf') {
+      const suraIdx = parseInt(surahSelect.value);
+      const ayaIdx = parseInt(ayahSelect.value);
+      renderSpread(currentRightPage, suraIdx, ayaIdx);
+    } else if (testState.active) {
       testState.qIndex--;
       generateTestQuestion();
     }
@@ -1538,6 +1752,7 @@
     }
     if (!isRecording) {
       isRecording = true;
+      recentSpokenBuffer = [];
       transcriptBox.textContent = 'جاري الاستماع...';
       try { recognition.start(); } catch (e) {}
       micBtn.textContent = '⏹️ إيقاف';
